@@ -54,9 +54,11 @@ export function isAntigravitySilentBackgroundReply(
 
 /**
  * Render one Antigravity background/preserved candidate without leaking any of
- * the extended sentinel wrappers. The shared final-answer gate intentionally
- * keeps its existing bare-line semantics; this helper is scoped to Antigravity
- * background delivery and peels repeated mixed forms until stable.
+ * the extended sentinel wrappers. The shared final-answer gate handles pure
+ * malformed sequences and strips bookended anchors while preserving visible
+ * prose; this helper additionally peels Antigravity-only trailing forms until
+ * stable. Delivery evidence, not this renderer, decides whether prose is
+ * suppressed as post-final narration.
  */
 function antigravityBackgroundPostText(text: string, adoptMode: boolean): string {
   if (adoptMode) return bridgePostText(text, true);

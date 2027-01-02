@@ -59,6 +59,11 @@ const memoryCitation = (lineEnding = '\n', rolloutIds = '019c1234', tag = 'oai-m
 
 const TRAE_MEMORY_CITATION = 'trae-mem-citation';
 
+const malformedSentinelSelfCorrection = [
+  'BOTMUX_NOTHING_TO_SENDを進',
+  "Wait—Oops, let me make sure I output ONLY strictly `BOTMUX_NOTHING_TO_SEND` with zero stray characters! Let's check—oh I can't edit my thought, I haven't emitted visible text yet. Let's emit strictly `BOTMUX_NOTHING_TO_SEND`.",
+].join('\n');
+
 describe('stripTrailingOaiMemoryCitation', () => {
   it('strips only a complete citation suffix and its separator', () => {
     expect(stripTrailingOaiMemoryCitation(`Visible answer.\n\n${memoryCitation()}`))
@@ -814,12 +819,7 @@ describe('isBridgeNothingToSendFinal', () => {
     expect(isBridgeNothingToSendFinal(withProse)).toBe(false);
   });
 
-  it('suppresses glitched standalone sentinels and short sentinel-bookended self-correction leaks without swallowing real prose', () => {
-    const exactLeak = [
-      'BOTMUX_NOTHING_TO_SENDを進',
-      "Wait—Oops, let me make sure I output ONLY strictly `BOTMUX_NOTHING_TO_SEND` with zero stray characters! Let's check—oh I can't edit my thought, I haven't emitted visible text yet. Let's emit strictly `BOTMUX_NOTHING_TO_SEND`.",
-    ].join('\n');
-
+  it('suppresses standalone and repeated glitched sentinels without interpreting adopt text', () => {
     for (const silent of [
       'BOTMUX_NOTHING_TO_SENDを進',
       'BOTMUX_NOTHING_TO_SEND。',
@@ -827,18 +827,49 @@ describe('isBridgeNothingToSendFinal', () => {
       '`BOTMUX_NOTHING_TO_SEND`.',
       '**BOTMUX_NOTHING_TO_SEND**。',
       'BOTMUX_NO_REPLY!!',
-      exactLeak,
-      'BOTMUX_NOTHING_TO_SENDを進 Oops, I meant `BOTMUX_NOTHING_TO_SEND`.',
-      'BOTMUX_NOTHING_TO_SEND\nWait, let me emit only BOTMUX_NOTHING_TO_SEND.',
-      'BOTMUX_NOTHING_TO_SENDを進\nBOTMUX_NOTHING_TO_SEND',
+      '` BOTMUX_NOTHING_TO_SEND `',
+      '** BOTMUX_NO_REPLY **',
+      'BOTMUX_NOTHING_TO_SENDを進\nBOTMUX_NOTHING_TO_SENDを進',
+      'BOTMUX_NOTHING_TO_SENDを進\n\nBOTMUX_NO_REPLY!!',
     ]) {
       expect(isBridgeNothingToSendFinal(silent), `silent expected: ${silent}`).toBe(true);
       expect(bridgePostText(silent, false), `postText empty expected: ${silent}`).toBe('');
-      // adoptMode must still preserve literal text untouched.
       expect(bridgePostText(silent, true), `adoptMode preserves: ${silent}`).toBe(silent);
     }
+  });
 
-    // Non-matches: identifiers, single-anchor prose, explanatory sentences, or oversized body.
+  it('preserves sentinel-bookended prose without delivery evidence and strips only its anchors', () => {
+    const visibleAnswer = '已修复空指针：worker.ts 增加空值检查，回归测试通过。';
+    for (const [text, expectedBody] of [
+      [malformedSentinelSelfCorrection, 'Wait—Oops'],
+      ['BOTMUX_NOTHING_TO_SENDを進 Oops, I meant `BOTMUX_NOTHING_TO_SEND`.', 'Oops, I meant'],
+      [`BOTMUX_NOTHING_TO_SEND\n${visibleAnswer}\nBOTMUX_NOTHING_TO_SEND`, visibleAnswer],
+      [
+        'BOTMUX_NOTHING_TO_SEND\n```ts\nconst answer = 42;\n```\n这段代码是实际结论。\n`BOTMUX_NOTHING_TO_SEND`.',
+        'const answer = 42;',
+      ],
+      [
+        'BOTMUX_NOTHING_TO_SEND\n示例代码：\nfoo("BOTMUX_NOTHING_TO_SEND")',
+        'foo("BOTMUX_NOTHING_TO_SEND")',
+      ],
+    ]) {
+      expect(isBridgeNothingToSendFinal(text), `prose is not pure silence: ${text}`).toBe(false);
+      expect(bridgePostText(text, false), `visible body survives: ${text}`).toContain(expectedBody);
+      expect(bridgePostText(text, true), `adoptMode preserves: ${text}`).toBe(text);
+      expect(shouldSuppressBridgeEmit(
+        { ...turn(100), finalText: text }, 200, [], false,
+      ), `zero-marker prose must not be suppressed: ${text}`).toBe(false);
+    }
+
+    const midBodyCitation = memoryCitation('\n', '019c1111');
+    const trailingCitation = memoryCitation('\n', '019c2222');
+    const withCitations = `BOTMUX_NOTHING_TO_SENDを進\n${midBodyCitation}\n${visibleAnswer}\n\`BOTMUX_NOTHING_TO_SEND\`.\n${trailingCitation}`;
+    const renderedWithCitations = bridgePostText(withCitations, false);
+    expect(renderedWithCitations).toContain(midBodyCitation);
+    expect(renderedWithCitations).toContain(visibleAnswer);
+    expect(renderedWithCitations).not.toContain(trailingCitation);
+
+    // Identifiers, one-sided mentions and oversized bodies never enter the new parser.
     for (const visible of [
       'BOTMUX_NOTHING_TO_SEND_FLAG',
       'MY_BOTMUX_NO_REPLY_FLAG',
@@ -849,6 +880,7 @@ describe('isBridgeNothingToSendFinal', () => {
       `BOTMUX_NOTHING_TO_SENDを進\n${'a'.repeat(650)}\nBOTMUX_NOTHING_TO_SEND`,
     ]) {
       expect(isBridgeNothingToSendFinal(visible), `visible expected: ${visible}`).toBe(false);
+      expect(bridgePostText(visible, false), `visible body remains: ${visible}`).not.toBe('');
     }
   });
 
@@ -1888,6 +1920,27 @@ describe('shouldSuppressBridgeEmit', () => {
       [{ sentAtMs: 200, ...buildBridgeSendMarkerContent(shortSend) }],
       false,
     )).toBe(true);
+  });
+
+  it('requires explicit final delivery evidence for malformed sentinel-bookended narration', () => {
+    const gateTurn = { ...turn(100), finalText: malformedSentinelSelfCorrection };
+    const delivered = {
+      sentAtMs: 200,
+      responseKind: 'final' as const,
+      ...buildBridgeSendMarkerContent('done'),
+    };
+    expect(shouldSuppressBridgeEmit(gateTurn, 500, [], false)).toBe(false);
+    expect(shouldSuppressBridgeEmit(
+      gateTurn, 500, [{ ...delivered, responseKind: 'progress' }], false,
+    )).toBe(false);
+    expect(shouldSuppressBridgeEmit(
+      gateTurn, 500, [{ ...delivered, responseKind: 'auxiliary' }], false,
+    )).toBe(false);
+    expect(shouldSuppressBridgeEmit(
+      gateTurn, 500, [{ ...delivered, terminalIndependent: true }], false,
+    )).toBe(false);
+    expect(shouldSuppressBridgeEmit(gateTurn, 500, [delivered], false)).toBe(true);
+    expect(shouldSuppressBridgeEmit(gateTurn, 500, [delivered], true)).toBe(false);
   });
 
   it('non-adopt: NO trailing sentinel + long final still posts even with a short prior send (unchanged)', () => {
