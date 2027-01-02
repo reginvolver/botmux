@@ -10,6 +10,7 @@ import {
   bridgeSendMarkerCoversOwnThread,
   exactDeliveredFinalBridgeSendMarkers,
   hasTrailingBridgeSentinelLine,
+  isBridgeNothingToSendFinal,
   isFinalBridgeSendMarker,
   shouldSuppressBridgeEmit,
   stripTrailingOaiMemoryCitation,
@@ -32,7 +33,8 @@ type BackgroundReply = Extract<WorkerToDaemon, { type: 'absorbed_reply' }>;
  */
 export function hasAntigravitySilentSentinel(text: string | undefined): boolean {
   if (typeof text !== 'string' || text.length === 0) return false;
-  return hasAntigravityTrailingSilentSentinel(stripTrailingOaiMemoryCitation(text));
+  return isBridgeNothingToSendFinal(text)
+    || hasAntigravityTrailingSilentSentinel(stripTrailingOaiMemoryCitation(text));
 }
 
 /**
@@ -58,6 +60,7 @@ export function isAntigravitySilentBackgroundReply(
  */
 function antigravityBackgroundPostText(text: string, adoptMode: boolean): string {
   if (adoptMode) return bridgePostText(text, true);
+  if (isBridgeNothingToSendFinal(text)) return '';
   let current = text;
   while (hasAntigravitySilentSentinel(current)) {
     const post = bridgePostText(current, false);

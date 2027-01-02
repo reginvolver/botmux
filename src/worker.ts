@@ -34115,7 +34115,7 @@ function emitReadyCodexTurns(selectedTurns?: CodexPendingTurn[]): void {
     // waiting on its scheduled continuation rather than delivering a final reply.
     const durableAnswer = requiresReply && fallbackKind === 'final'
       && (turn.terminalStatus ?? 'completed') === 'completed'
-      && !isBridgeNothingToSendFinal(turn.finalText)
+      && !isDeliberateSilentTurn()
       && !antigravityOneShotScheduleWait;
     if ((turn.finalText ?? '').trim().length === 0) {
       const attributableMarkers = attributableBridgeReplyMarkers(

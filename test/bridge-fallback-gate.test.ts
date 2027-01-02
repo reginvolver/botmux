@@ -814,6 +814,44 @@ describe('isBridgeNothingToSendFinal', () => {
     expect(isBridgeNothingToSendFinal(withProse)).toBe(false);
   });
 
+  it('suppresses glitched standalone sentinels and short sentinel-bookended self-correction leaks without swallowing real prose', () => {
+    const exactLeak = [
+      'BOTMUX_NOTHING_TO_SENDを進',
+      "Wait—Oops, let me make sure I output ONLY strictly `BOTMUX_NOTHING_TO_SEND` with zero stray characters! Let's check—oh I can't edit my thought, I haven't emitted visible text yet. Let's emit strictly `BOTMUX_NOTHING_TO_SEND`.",
+    ].join('\n');
+
+    for (const silent of [
+      'BOTMUX_NOTHING_TO_SENDを進',
+      'BOTMUX_NOTHING_TO_SEND。',
+      'BOTMUX_NOTHING_TO_SEND.',
+      '`BOTMUX_NOTHING_TO_SEND`.',
+      '**BOTMUX_NOTHING_TO_SEND**。',
+      'BOTMUX_NO_REPLY!!',
+      exactLeak,
+      'BOTMUX_NOTHING_TO_SENDを進 Oops, I meant `BOTMUX_NOTHING_TO_SEND`.',
+      'BOTMUX_NOTHING_TO_SEND\nWait, let me emit only BOTMUX_NOTHING_TO_SEND.',
+      'BOTMUX_NOTHING_TO_SENDを進\nBOTMUX_NOTHING_TO_SEND',
+    ]) {
+      expect(isBridgeNothingToSendFinal(silent), `silent expected: ${silent}`).toBe(true);
+      expect(bridgePostText(silent, false), `postText empty expected: ${silent}`).toBe('');
+      // adoptMode must still preserve literal text untouched.
+      expect(bridgePostText(silent, true), `adoptMode preserves: ${silent}`).toBe(silent);
+    }
+
+    // Non-matches: identifiers, single-anchor prose, explanatory sentences, or oversized body.
+    for (const visible of [
+      'BOTMUX_NOTHING_TO_SEND_FLAG',
+      'MY_BOTMUX_NO_REPLY_FLAG',
+      'BOTMUX_NOTHING_TO_SEND is the silence sentinel; end with BOTMUX_NOTHING_TO_SEND.',
+      '静默哨兵约定为 `BOTMUX_NOTHING_TO_SEND`。',
+      'BOTMUX_NOTHING_TO_SEND\n\nActually here is more.',
+      'Here is the real answer.\n\nBOTMUX_NOTHING_TO_SEND',
+      `BOTMUX_NOTHING_TO_SENDを進\n${'a'.repeat(650)}\nBOTMUX_NOTHING_TO_SEND`,
+    ]) {
+      expect(isBridgeNothingToSendFinal(visible), `visible expected: ${visible}`).toBe(false);
+    }
+  });
+
   it('does not treat a structurally malformed closed envelope carrying real prose as a whole citation', () => {
     // These contain the child marker substrings (so the cheap pre-filter passes)
     // but violate the strict citation_entries-then-rollout_ids structure. The

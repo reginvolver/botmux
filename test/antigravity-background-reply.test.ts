@@ -1505,6 +1505,10 @@ describe('Antigravity replies while background work is still running', () => {
       'Waiting for subagent (task-70) to finish. BOTMUX_NO_REPLY',
       '正在等待子代理返回中：`BOTMUX_NOTHING_TO_SEND`',
       `Waiting for subagents...\n\`BOTMUX_NO_REPLY\`\n${citation}`,
+      // Multilingual token-glitched sentinel & short sentinel-bookended self-correction leak -> suppressed.
+      'BOTMUX_NOTHING_TO_SENDを進',
+      '`BOTMUX_NOTHING_TO_SEND`.',
+      "BOTMUX_NOTHING_TO_SENDを進\nWait—Oops, let me make sure I output ONLY strictly `BOTMUX_NOTHING_TO_SEND` with zero stray characters! Let's emit strictly `BOTMUX_NOTHING_TO_SEND`.",
     ].entries()) {
       expect(hasAntigravitySilentSentinel(text), `sentinel detected for: ${text}`).toBe(true);
       expect(isAntigravitySilentBackgroundReply(text, false), `silent reply for: ${text}`).toBe(true);

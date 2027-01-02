@@ -252,8 +252,64 @@ const BRIDGE_SENTINEL_TOKENS: readonly string[] = [
   BRIDGE_NO_REPLY_SENTINEL_LEGACY,
 ];
 
+const BRIDGE_SENTINEL_ALT = BRIDGE_SENTINEL_TOKENS.join('|');
+const WRAPPED_BRIDGE_SENTINEL_BODY =
+  `(?:\\*\\*\\s*(?:(\`{1,3})\\s*(?:${BRIDGE_SENTINEL_ALT})\\s*\\1|(?:${BRIDGE_SENTINEL_ALT}))\\s*\\*\\*|__\\s*(?:${BRIDGE_SENTINEL_ALT})\\s*__|(\`{1,3})\\s*(?:${BRIDGE_SENTINEL_ALT})\\s*\\2|(?:${BRIDGE_SENTINEL_ALT}))`;
+/** Standalone sentinel line with an optional short non-identifier token-glitch
+ *  suffix (e.g. multilingual EOS slip `BOTMUX_NOTHING_TO_SENDを進` or trailing
+ *  punctuation `BOTMUX_NOTHING_TO_SEND.` / `` `BOTMUX_NOTHING_TO_SEND`。 ``).
+ *  ASCII identifier characters `[A-Za-z0-9_]` are excluded from the glued
+ *  suffix so code symbols like `BOTMUX_NOTHING_TO_SEND_FLAG` never match. */
+const STANDALONE_OR_GLITCHED_SENTINEL_LINE_RE = new RegExp(
+  `^${WRAPPED_BRIDGE_SENTINEL_BODY}(?:[^\\sA-Za-z0-9_]{1,8})?$`,
+);
+/** Single-line glued-glitch prefix: requires at least one glued non-identifier
+ *  char before whitespace so ordinary prose like `BOTMUX_NOTHING_TO_SEND is ...`
+ *  never matches. */
+const LEADING_GLITCHED_SENTINEL_PREFIX_RE = new RegExp(
+  `^${WRAPPED_BRIDGE_SENTINEL_BODY}[^\\sA-Za-z0-9_]{1,8}\\s+`,
+);
+/** Trailing sentinel marker at the end of a short sentinel self-correction
+ *  monologue, tolerating optional backtick/bold wrappers and closing sentence
+ *  punctuation. Checked ONLY when the message is already anchored by a leading
+ *  standalone/glitched sentinel so explanatory prose ending with
+ *  `` `BOTMUX_NOTHING_TO_SEND`。 `` is never swallowed. */
+const TRAILING_SENTINEL_MARKER_WITH_PUNCT_RE = new RegExp(
+  `(?:^|[\\s.,!?;:。，！？；：…—–\\-)\\]）】》"'“”])${WRAPPED_BRIDGE_SENTINEL_BODY}[.。!！?？…"'”’）)]*$`,
+);
+const MALFORMED_SENTINEL_SELF_CORRECTION_MAX_CHARS = 600;
+
 function hasAnyBridgeSentinelToken(text: string): boolean {
   return BRIDGE_SENTINEL_TOKENS.some(token => text.includes(token));
+}
+
+/** Recognize two strictly-bounded malformed silent-sentinel leaks that occur
+ *  when an LLM slips a multilingual/punctuation token onto the sentinel or
+ *  emits an internal self-correction monologue about emitting the sentinel:
+ *   1. Single-token glitched/wrapped sentinel with no whitespace
+ *      (e.g. `BOTMUX_NOTHING_TO_SENDを進`, `BOTMUX_NOTHING_TO_SEND。`,
+ *      `` `BOTMUX_NOTHING_TO_SEND`. ``).
+ *   2. Short (<=600 chars) sentinel-bookended self-correction: line 1 is solely
+ *      a bare/wrapped/glitched sentinel (or a single-line glued-glitch prefix)
+ *      AND the final line ends with a sentinel marker (optional wrappers /
+ *      closing punctuation), e.g.
+ *      `BOTMUX_NOTHING_TO_SENDを進\nWait—Oops... Let's emit strictly \`BOTMUX_NOTHING_TO_SEND\`.`.
+ *  Prose starting or ending with only ONE sentinel mention never matches. */
+function isMalformedBridgeSentinelSilence(withoutCitations: string): boolean {
+  const normalized = withoutCitations.replace(/\r\n?/g, '\n').replace(/\p{Cf}/gu, '').trim();
+  if (!normalized || !hasAnyBridgeSentinelToken(normalized)) return false;
+  if (!/\s/.test(normalized) && STANDALONE_OR_GLITCHED_SENTINEL_LINE_RE.test(normalized)) {
+    return true;
+  }
+  if (normalized.length > MALFORMED_SENTINEL_SELF_CORRECTION_MAX_CHARS) return false;
+  const firstNl = normalized.indexOf('\n');
+  const startsWithSentinelAnchor = firstNl !== -1
+    ? STANDALONE_OR_GLITCHED_SENTINEL_LINE_RE.test(normalized.slice(0, firstNl).trim())
+    : LEADING_GLITCHED_SENTINEL_PREFIX_RE.test(normalized);
+  if (!startsWithSentinelAnchor) return false;
+  const lastNl = normalized.lastIndexOf('\n');
+  const lastLine = (lastNl === -1 ? normalized : normalized.slice(lastNl + 1)).trim();
+  return TRAILING_SENTINEL_MARKER_WITH_PUNCT_RE.test(lastLine);
 }
 
 /** Remove all complete same-family memory-citation envelopes anywhere in `text`
@@ -333,8 +389,11 @@ export function isBridgeNothingToSendFinal(finalText: string | undefined): boole
   // that already `botmux send`-ed is still suppressed, but an un-sent answer is
   // delivered instead of lost). Only a final that is EMPTY once the sentinel is
   // stripped counts as silence here.
-  return stripTrailingBridgeSentinelLine(withoutCitations).trim().length === 0
-    && hasTrailingBridgeSentinelLine(withoutCitations);
+  if (stripTrailingBridgeSentinelLine(withoutCitations).trim().length === 0
+    && hasTrailingBridgeSentinelLine(withoutCitations)) {
+    return true;
+  }
+  return isMalformedBridgeSentinelSilence(withoutCitations);
 }
 
 /** True when the LAST non-empty line of `finalText` is exactly a sentinel token
@@ -545,6 +604,7 @@ export function stripTrailingMemoryCitationAndSentinel(text: string): string {
 }
 
 export function bridgePostText(finalText: string, adoptMode: boolean): string {
+  if (!adoptMode && isBridgeNothingToSendFinal(finalText)) return '';
   const postText = adoptMode
     ? stripTrailingMemoryCitation(finalText)
     : stripTrailingMemoryCitationAndSentinel(finalText);
