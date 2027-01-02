@@ -655,11 +655,19 @@ describe('Antigravity replies while background work is still running', () => {
     } finally { h.close(); }
   });
 
-  it('suppresses malformed post-final narration on a required reply without re-posting it', () => {
+  it.each([
+    {
+      label: 'inline-trailing',
+      text: 'BOTMUX_NOTHING_TO_SENDを進\nWait—Oops, let me emit only `BOTMUX_NOTHING_TO_SEND`.',
+    },
+    {
+      label: 'standalone-glitched-trailing',
+      text: 'BOTMUX_NOTHING_TO_SEND\n\n真实旁白\n\nBOTMUX_NOTHING_TO_SENDを進',
+    },
+  ])('suppresses $label post-final narration on a required reply without re-posting it', ({ label, text }) => {
     const h = rig();
-    const turnId = 'om_post_final_malformed_narration';
+    const turnId = `om_post_final_malformed_narration_${label}`;
     const markedAt = Date.now();
-    const selfCorrection = 'BOTMUX_NOTHING_TO_SENDを進\nWait—Oops, let me emit only `BOTMUX_NOTHING_TO_SEND`.';
     try {
       h.scope.replyDeliveryMode = () => 'send';
       h.scope.frozenImReplyTurn = () => true;
@@ -669,7 +677,7 @@ describe('Antigravity replies while background work is still running', () => {
         sentAtMs: markedAt + 100, responseKind: 'final', deliveryKind: 'current_session_send',
         targetChatId: 'oc_test', targetRootMessageId: 'om_root',
       }]);
-      h.append(user('已显式交付后的畸形哨兵旁白'), answer(selfCorrection));
+      h.append(user('已显式交付后的畸形哨兵旁白'), answer(text));
       h.scope.screen = '? for shortcuts';
       h.scope.newTask = false;
       h.tick();

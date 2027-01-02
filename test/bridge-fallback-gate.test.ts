@@ -17,6 +17,7 @@ import {
   parseTrailingBridgeNeedsInput,
   shouldEmitEmptyCompletedBridgeFallback,
   shouldEmitFailedBridgeFallback,
+  shouldSuppressDeliveredBridgeSentinelNarration,
   shouldSuppressStructuredFallback,
   shouldSuppressBridgeEmit,
   structuredFallbackKind,
@@ -844,6 +845,7 @@ describe('isBridgeNothingToSendFinal', () => {
       [malformedSentinelSelfCorrection, 'Wait—Oops'],
       ['BOTMUX_NOTHING_TO_SENDを進 Oops, I meant `BOTMUX_NOTHING_TO_SEND`.', 'Oops, I meant'],
       [`BOTMUX_NOTHING_TO_SEND\n${visibleAnswer}\nBOTMUX_NOTHING_TO_SEND`, visibleAnswer],
+      ['BOTMUX_NOTHING_TO_SEND\n\n真实旁白\n\nBOTMUX_NOTHING_TO_SENDを進', '真实旁白'],
       [
         'BOTMUX_NOTHING_TO_SEND\n```ts\nconst answer = 42;\n```\n这段代码是实际结论。\n`BOTMUX_NOTHING_TO_SEND`.',
         'const answer = 42;',
@@ -1922,8 +1924,14 @@ describe('shouldSuppressBridgeEmit', () => {
     )).toBe(true);
   });
 
-  it('requires explicit final delivery evidence for malformed sentinel-bookended narration', () => {
-    const gateTurn = { ...turn(100), finalText: malformedSentinelSelfCorrection };
+  it.each([
+    { label: 'inline-trailing', text: malformedSentinelSelfCorrection },
+    {
+      label: 'standalone-glitched-trailing',
+      text: 'BOTMUX_NOTHING_TO_SEND\n\n真实旁白\n\nBOTMUX_NOTHING_TO_SENDを進',
+    },
+  ])('requires explicit final delivery evidence for $label bookended narration', ({ text }) => {
+    const gateTurn = { ...turn(100), finalText: text };
     const delivered = {
       sentAtMs: 200,
       responseKind: 'final' as const,
@@ -1941,6 +1949,11 @@ describe('shouldSuppressBridgeEmit', () => {
     )).toBe(false);
     expect(shouldSuppressBridgeEmit(gateTurn, 500, [delivered], false)).toBe(true);
     expect(shouldSuppressBridgeEmit(gateTurn, 500, [delivered], true)).toBe(false);
+    expect(shouldSuppressDeliveredBridgeSentinelNarration(gateTurn, 500, [], false)).toBe(false);
+    expect(shouldSuppressDeliveredBridgeSentinelNarration(
+      gateTurn, 500, [{ ...delivered, responseKind: 'progress' }], false,
+    )).toBe(false);
+    expect(shouldSuppressDeliveredBridgeSentinelNarration(gateTurn, 500, [delivered], false)).toBe(true);
   });
 
   it('non-adopt: NO trailing sentinel + long final still posts even with a short prior send (unchanged)', () => {

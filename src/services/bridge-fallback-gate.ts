@@ -321,7 +321,8 @@ function malformedBridgeSentinelNarrationBody(text: string): string | undefined 
   if (!startsWithSentinelAnchor) return undefined;
   const lastNl = normalized.lastIndexOf('\n');
   const lastLine = (lastNl === -1 ? normalized : normalized.slice(lastNl + 1)).trim();
-  if (!TRAILING_SENTINEL_MARKER_WITH_PUNCT_RE.test(lastLine)) return undefined;
+  if (!STANDALONE_OR_GLITCHED_SENTINEL_LINE_RE.test(lastLine)
+    && !TRAILING_SENTINEL_MARKER_WITH_PUNCT_RE.test(lastLine)) return undefined;
 
   let body = firstNl === -1
     ? normalized.replace(LEADING_GLITCHED_SENTINEL_PREFIX_RE, '')
